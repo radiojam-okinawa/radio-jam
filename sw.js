@@ -1,4 +1,4 @@
-// QUICK PLAY 0.7: retain v0.6 compressed audio cache
+// LOW LATENCY 0.8 layout: retain v0.6 compressed audio cache
 const CACHE='radiojam-v06-fast';const SHELL=['./','index.html','manifest.webmanifest','patterns.json','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:"reload"})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('radiojam-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
