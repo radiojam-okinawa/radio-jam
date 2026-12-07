@@ -1,0 +1,3 @@
+RADIO JAM iPhone PWA
+HTTPSの静的Webホスティングへ全ファイルをアップロードしてください。Safariで開き、共有→ホーム画面に追加。初回は通信が必要。準備を押して音源を読み込む。オフライン準備完了後に機内モードで再起動して確認。
+Android版のネイティブAudioTrackはWeb Audioに変更。実機未検証。
