@@ -66,7 +66,7 @@ button,select{border:0;color:var(--text)}
 <main>
   <div id="boombox">
     <div id="topline">
-      <small>OYAYUBI KALIMBA / RADIO JAM / ANDROID</small>
+      <small>OYAYUBI KALIMBA / RADIO JAM / FAST START 06</small>
       <small>5 NOTE PENTATONIC</small>
     </div>
     <div id="cassette">
@@ -95,7 +95,7 @@ button,select{border:0;color:var(--text)}
               </div>
             </div>
             <div id="beatbar" aria-hidden="true"></div>
-            <div id="latency"></div>
+            <div id="latency"></div><div id="loadProgress" role="status" style="font-size:12px;margin-top:6px">準備を押すと音源を読み込みます</div><progress id="loadBar" max="86" value="0" style="width:100%;height:8px;accent-color:#425739"></progress>
           </div>
 
           <div id="padArea">
@@ -151,12 +151,20 @@ const Native=(()=>{
 let ctx, master, buses=[], buffers={}, presets, loading, playing=false, tickTimer, next=0, step=0, started=[], voices=new Map(), beat=-1, beatQueue=[], style='funk', bpm=102, harmony='melloStrings', pattern=[], mix=[78,70,72,52];
 const notes=[60,62,64,67,69], names=["lead60", "melloFlute69", "clav52", "wah00", "wah10", "synth64", "melloStrings64", "blues62", "theremin62", "clav50", "blues60", "clav69", "clav55", "guitar64", "melloStrings62", "bass40", "organ64", "lead62", "melloFlute67", "wah01", "wah11", "snare", "shaker", "blues64", "trumpet62", "theremin69", "clav57", "synth67", "clav62", "clav48", "melloStrings57", "synth60", "melloFlute48", "wood", "bass36", "organ48", "clap", "bass45", "synth62", "organ62", "theremin60", "organ50", "melloFlute57", "lead64", "melloFlute52", "bass38", "synth69", "bass43", "melloStrings60", "organ55", "trumpet69", "theremin67", "lead67", "melloStrings50", "melloStrings69", "melloFlute62", "guitar69", "organ57", "organ52", "guitar62", "organ69", "lead69", "trumpet64", "melloStrings55", "kick", "melloFlute55", "bass48", "guitar60", "trumpet60", "clav64", "melloStrings67", "melloFlute60", "organ67", "blues69", "melloStrings48", "melloFlute50", "clav60", "melloFlute64", "blues67", "organ60", "theremin64", "clav67", "trumpet67", "melloStrings52", "guitar67", "hat"];
 function mixNow(){if(!ctx)return;master.gain.setTargetAtTime(mix[0]/100*.72,ctx.currentTime,.015);[.88,mix[1]/100*.95,mix[2]/100*.92,mix[3]/100*.8].forEach((v,i)=>buses[i].gain.setTargetAtTime(v,ctx.currentTime,.015));}
-async function prepare(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});master=ctx.createGain();master.connect(ctx.destination);buses=Array.from({length:4},()=>{let g=ctx.createGain();g.connect(master);return g});mixNow();}await ctx.resume();if(!loading)loading=(async()=>{presets=await fetch('patterns.json').then(r=>{if(!r.ok)throw Error('patterns');return r.json()});await Promise.all(names.map(async n=>{let r=await fetch('sounds/'+n+'.wav');if(!r.ok)throw Error(n);buffers[n]=await ctx.decodeAudioData(await r.arrayBuffer());}));})().catch(e=>{loading=null;throw e});await loading;return ctx.state==='running';}
+const CACHE='radiojam-v06-fast'; const pending=new Map(); let presetJob, backgroundJob, cachePromise;
+const toneNames=t=>notes.map(n=>t+n); const leadNames=new Set(['lead','guitar','blues','synth','trumpet','theremin'].flatMap(toneNames));
+const backingNames=names.filter(n=>!leadNames.has(n));
+function cacheOpen(){return cachePromise||(cachePromise=('caches' in window?caches.open(CACHE).catch(()=>null):Promise.resolve(null)));}
+async function getFile(path){const c=await cacheOpen();let r=c&&await c.match(path);if(!r){r=await fetch(path);if(!r.ok)throw Error(path);if(c)try{await c.put(path,r.clone())}catch(e){}}return r;}
+function report(){const count=Object.keys(buffers).length;document.getElementById('loadBar').value=count;document.getElementById('loadProgress').textContent='音源準備 '+Math.round(count/names.length*100)+'% ('+count+'/'+names.length+')';}
+function load(n){if(buffers[n])return Promise.resolve();if(pending.has(n))return pending.get(n);const job=(async()=>{let r=await getFile('sounds/'+n+'.m4a');buffers[n]=await ctx.decodeAudioData(await r.arrayBuffer());report();})().finally(()=>pending.delete(n));pending.set(n,job);return job;}
+async function group(list){let i=0;await Promise.all(Array.from({length:Math.min(4,list.length)},async()=>{while(i<list.length){let n=list[i++];await load(n);}}));}
+async function prepare(tone,withBacking=false){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});master=ctx.createGain();master.connect(ctx.destination);buses=Array.from({length:4},()=>{let g=ctx.createGain();g.connect(master);return g});mixNow();}await ctx.resume();if(ctx.state!=='running')return false;await group(toneNames(tone));if(withBacking){if(!presetJob)presetJob=getFile('patterns.json').then(r=>r.json()).then(p=>{presets=p;}).catch(e=>{presetJob=null;throw e});await Promise.all([presetJob,group(backingNames)]);}if(!backgroundJob){backgroundJob=group([...backingNames,...names.filter(n=>leadNames.has(n))]).then(async()=>{const c=await cacheOpen();const paths=['./','index.html','patterns.json','manifest.webmanifest','icon-192.png','icon-512.png',...names.map(n=>'sounds/'+n+'.m4a')];let ok=!!c;if(c){for(const p of paths){try{await getFile(p);if(!await c.match(p))ok=false;}catch(e){ok=false;}}}document.getElementById('loadProgress').textContent=ok&&navigator.serviceWorker?.controller?'全音源準備完了 / オフライン保存済み':'全音源準備完了 / オフライン保存は未確認';}).catch(()=>{document.getElementById('loadProgress').textContent='一部の音源が未準備です。準備を再度押してください。';}).finally(()=>{backgroundJob=null});}return true;}
 function add(n,t,g,b){if(!buffers[n])return;let s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffers[n];v.gain.value=g;s.connect(v);v.connect(buses[b]);let obj={s,v,t,g};started.push(obj);s.onended=()=>{started=started.filter(x=>x!==obj);s.disconnect();v.disconnect();};s.start(t);return obj;}
 function release(o){if(!o)return;let t=ctx.currentTime,tail=.07+.48*Math.min(1,Math.max(0,t-o.t)/1.2);o.v.gain.cancelScheduledValues(t);o.v.gain.setValueAtTime(o.g,t);o.v.gain.exponentialRampToValueAtTime(.0001,t+tail);try{o.s.stop(t+tail)}catch{}}
 function schedule(){if(!playing)return;if(next<ctx.currentTime-.1){let d=15/bpm,k=Math.ceil((ctx.currentTime-next)/d);step+=k;next+=k*d;}while(next<ctx.currentTime+.12){let j=step%16,root=36,t=next;if(style==='custom'){let keys=['kick','snare','hat','clap','wood','bass36','wah00'];let gains=[.95,.85,.78,.7,.68,.85,.85];for(let i=0;i<7;i++)if(pattern[i]?.[j])add(i===6&&j%4===1?'wah10':keys[i],t,gains[i],i===5?2:i===6?3:1);}else{let row=presets[style][step%64];root=row.root;for(let e of row.events)add(e[0],t,e[1],e[2]);}if(j===0&&harmony!=='off'){let chord=root===45?[57,60,64]:root===43?[55,60,62]:root===40?[52,55,60]:[48,55,64];for(let m of chord){let o=add(harmony+m,t,harmony==='clav'?.18:.24,3);if(o&&harmony!=='clav'){let dur=240/bpm;o.v.gain.setValueAtTime(o.g,t+Math.max(0,dur-.16));o.v.gain.linearRampToValueAtTime(0,t+dur+.12);o.s.stop(t+dur+.12);}}}beatQueue.push([t,j]);step++;next+=15/bpm;}}
 function stop(){playing=false;clearInterval(tickTimer);beatQueue=[];beat=-1;for(let o of started.slice())try{o.s.stop()}catch{}voices.clear();}
-return {prepare,ready:()=>ctx?.state==='running'&&Object.keys(buffers).length===names.length,configure:(s,b,h,p)=>{style=s;bpm=b;harmony=h;pattern=JSON.parse(p)},mix:(...a)=>{mix=a;mixNow()},play:()=>{stop();playing=true;step=0;next=ctx.currentTime+.045;schedule();tickTimer=setInterval(schedule,25)},stop,beat:()=>{while(beatQueue.length&&beatQueue[0][0]<=ctx.currentTime)beat=beatQueue.shift()[1];return beat},noteOn:(id,i,tone)=>{if(!ctx||ctx.state!=='running'||!buffers[tone+notes[i]])return;release(voices.get(id));voices.set(id,add(tone+notes[i],ctx.currentTime,1,0));},noteOff:id=>{release(voices.get(id));voices.delete(id)}};
+return {prepare,toneReady:t=>!!ctx&&ctx.state==='running'&&toneNames(t).every(n=>buffers[n]),ready:()=>ctx?.state==='running'&&Object.keys(buffers).length===names.length,configure:(s,b,h,p)=>{style=s;bpm=b;harmony=h;pattern=JSON.parse(p)},mix:(...a)=>{mix=a;mixNow()},play:()=>{stop();playing=true;step=0;next=ctx.currentTime+.045;schedule();tickTimer=setInterval(schedule,25)},stop,beat:()=>{while(beatQueue.length&&beatQueue[0][0]<=ctx.currentTime)beat=beatQueue.shift()[1];return beat},noteOn:(id,i,tone)=>{if(!ctx||ctx.state!=='running'||!buffers[tone+notes[i]])return;release(voices.get(id));voices.set(id,add(tone+notes[i],ctx.currentTime,1,0));},noteOff:id=>{release(voices.get(id));voices.delete(id)}};
 })();
 
 'use strict';
@@ -185,7 +193,7 @@ const styleInfo = {
 };
 function refreshMix(){Native.mix(+$('masterVol').value,+$('drumVol').value,+$('bassVol').value,+$('fxVol').value);$('masterNum').textContent=$('masterVol').value;}
 function sync(){Native.configure($('style').value,+$('tempo').value,$('harmony').value,JSON.stringify(pattern));refreshMix();}
-async function prepareAudio(){$('status').textContent='音源を準備中…';if(!await Native.prepare())throw Error('audio unavailable');$('unlock').classList.add('playing');$('modeText').textContent='AUDIO READY';$('latency').textContent='Web Audio / iPhone対応版';sync();}
+async function prepareAudio(withBacking=false){$('status').textContent='音源を準備中…';if(!await Native.prepare(leadTone,withBacking))throw Error('audio unavailable');$('unlock').classList.add('playing');$('modeText').textContent='AUDIO READY';$('latency').textContent='FAST START 0.6 / Web Audio';$('status').textContent='選択中の音色は演奏できます';sync();}
 function populateStyles(){
   styles.forEach(s => {
     const o = document.createElement('option');
@@ -210,7 +218,7 @@ function buildBeatBar(){
 }
 function paintBeat(j){[...$('beatbar').children].forEach((e,i)=>e.classList.toggle('on',i===j));document.querySelectorAll('.cell').forEach(e=>e.classList.toggle('now',$('style').value==='custom'&&+e.dataset.step===j));}
 function stopAllSound(){running=false;clearInterval(timer);Native.stop();$('play').classList.remove('playing');$('modeText').textContent='STOP';releaseAllPads();paintBeat(-1);}
-async function togglePlay(){try{if(running){stopAllSound();return;}await prepareAudio();Native.play();running=true;$('play').classList.add('playing');$('modeText').textContent='PLAY';$('status').textContent='再生中。自由に演奏してください。';timer=setInterval(()=>paintBeat(Native.beat()),35);}catch(e){$('status').textContent='音声を開始できません。';}}
+async function togglePlay(){try{if(running){stopAllSound();return;}await prepareAudio(true);Native.play();running=true;$('play').classList.add('playing');$('modeText').textContent='PLAY';$('status').textContent='再生中。自由に演奏してください。';timer=setInterval(()=>paintBeat(Native.beat()),35);}catch(e){$('status').textContent='音声を開始できません。';}}
 function changePattern(delta){
   const idx = styles.findIndex(s=>s.id === $('style').value);
   const next = (idx + delta + styles.length) % styles.length;
@@ -221,7 +229,7 @@ function changePattern(delta){
   if(running){ stopAllSound(); togglePlay(); }
 }
 const held = new Map();
-function beginPad(id,btn,idx){if(held.has(id))releasePad(id);held.set(id,{btn});btn.classList.add('active');Native.noteOn(String(id),idx,leadTone);}
+function beginPad(id,btn,idx){if(!Native.toneReady(leadTone)){$('status').textContent='音色を準備中。準備完了後に演奏してください。';prepareAudio().catch(()=>$('status').textContent='音源準備に失敗しました');return;}if(held.has(id))releasePad(id);held.set(id,{btn});btn.classList.add('active');Native.noteOn(String(id),idx,leadTone);}
 function releasePad(id){const state=held.get(id);if(!state)return;held.delete(id);state.btn.classList.remove('active');Native.noteOff(String(id));}
 function buildPads(){
   padLabels.forEach((label, idx) => {
@@ -259,6 +267,6 @@ $('seqPlay').onclick=()=>{if($('style').value!=='custom'){const was=running;cust
 $('seqBasic').onclick=()=>{pattern=basic();renderSeq();customMode();};$('seqClear').onclick=()=>{pattern=tracks.map(()=>Array(16).fill(false));renderSeq();customMode();};
 $('seqSave').onclick=()=>{try{localStorage.setItem('radiojam_custom_v2',JSON.stringify({pattern,bpm:+$('tempo').value}));$('seqmsg').textContent='このアプリに保存しました。';}catch(e){$('seqmsg').textContent='このアプリでは保存できません。';}};
 $('seqLoad').onclick=()=>{try{const d=JSON.parse(localStorage.getItem('radiojam_custom_v2'));if(!d||!Array.isArray(d.pattern)||d.pattern.length!==tracks.length||!d.pattern.every(r=>Array.isArray(r)&&r.length===16))throw Error();pattern=d.pattern.map(r=>r.map(Boolean));$('tempo').value=Math.max(65,Math.min(130,+d.bpm||102));renderSeq();customMode();updateScreen();$('seqmsg').textContent='保存したリズムを読み込みました。';}catch(e){$('seqmsg').textContent='保存済みのリズムがありません。';}};
-let leadTone="lead"; document.querySelectorAll(".tonebar button").forEach(b=>{b.onclick=()=>{leadTone=b.dataset.tone;document.querySelectorAll(".tonebar button").forEach(x=>{x.classList.toggle("selected",x===b);x.setAttribute("aria-pressed",String(x===b));});};});
+let leadTone="lead"; document.querySelectorAll(".tonebar button").forEach(b=>{b.onclick=()=>{leadTone=b.dataset.tone;if(!Native.toneReady(leadTone))prepareAudio().catch(()=>$('status').textContent='音色の準備に失敗しました');document.querySelectorAll(".tonebar button").forEach(x=>{x.classList.toggle("selected",x===b);x.setAttribute("aria-pressed",String(x===b));});};});
 populateStyles(); buildPads(); buildBeatBar(); renderSeq(); updateScreen(); sync();
-</script><script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{document.getElementById("status").textContent="オフライン用データ準備済み。準備を押して演奏してください。"}).catch(()=>{});}</script></body></html>
+</script><script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(()=>navigator.serviceWorker.ready).catch(()=>{});}</script></body></html>
